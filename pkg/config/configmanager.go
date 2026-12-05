@@ -121,7 +121,7 @@ func NewConfigManager(ctx context.Context, kvClient kvstore.Client, kvStoreType,
 
 // RetrieveComponentList list the component Names for which loglevel is stored in kvstore
 func (c *ConfigManager) RetrieveComponentList(ctx context.Context, configType ConfigType) ([]string, error) {
-	data, err := c.Backend.List(ctx, c.KVStoreConfigPrefix)
+	configKeys, err := c.Backend.GetWithPrefixKeysOnly(ctx, c.KVStoreConfigPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -133,15 +133,15 @@ func (c *ConfigManager) RetrieveComponentList(ctx context.Context, configType Co
 	ccPathPrefix := kvStorePathSeparator + configType.String() + kvStorePathSeparator
 	pathPrefix := c.KVStoreDataPathPrefix + kvStorePathSeparator + c.KVStoreConfigPrefix + kvStorePathSeparator
 	var list []string
-	keys := make(map[string]interface{})
-	for attr := range data {
+	seenComponents := make(map[string]struct{})
+	for _, attr := range configKeys {
 		cname := strings.TrimPrefix(attr, pathPrefix)
 		cName := strings.SplitN(cname, ccPathPrefix, 2)
 		if len(cName) != 2 {
 			continue
 		}
-		if _, exist := keys[cName[0]]; !exist {
-			keys[cName[0]] = nil
+		if _, exist := seenComponents[cName[0]]; !exist {
+			seenComponents[cName[0]] = struct{}{}
 			list = append(list, cName[0])
 		}
 	}
@@ -219,21 +219,23 @@ func (c *ComponentConfig) processKVStoreWatchEvents(ctx context.Context) {
 
 // Retrieves value of a specific config key. Value of key is returned in String format
 func (c *ComponentConfig) Retrieve(ctx context.Context, configKey string) (string, error) {
+	var kvpair *kvstore.KVPair
+	var err error
 	key := c.makeConfigPath() + "/" + configKey
 
 	logger.Debugw(ctx, "retrieving-config", log.Fields{"key": key})
 
-	if kvpair, err := c.cManager.Backend.Get(ctx, key); err != nil {
+	kvpair, err = c.cManager.Backend.GetHash(ctx, key, fieldValueHashKey)
+	if err != nil {
 		return "", err
-	} else {
-		if kvpair == nil {
-			return "", fmt.Errorf("config-key-does-not-exist : %s", key)
-		}
-
-		value := strings.Trim(fmt.Sprintf("%s", kvpair.Value), "\"")
-		logger.Debugw(ctx, "retrieved-config", log.Fields{"key": key, "value": value})
-		return value, nil
 	}
+	if kvpair == nil {
+		return "", fmt.Errorf("config-key-does-not-exist : %s", key)
+	}
+
+	value := strings.Trim(fmt.Sprintf("%s", kvpair.Value), "\"")
+	logger.Debugw(ctx, "retrieved-config", log.Fields{"key": key, "value": value})
+	return value, nil
 }
 
 func (c *ComponentConfig) RetrieveAll(ctx context.Context) (map[string]string, error) {
@@ -241,7 +243,7 @@ func (c *ComponentConfig) RetrieveAll(ctx context.Context) (map[string]string, e
 
 	logger.Debugw(ctx, "retreiving-list", log.Fields{"key": key})
 
-	data, err := c.cManager.Backend.List(ctx, key)
+	keys, err := c.cManager.Backend.GetWithPrefixKeysOnly(ctx, key)
 	if err != nil {
 		return nil, err
 	}
@@ -252,8 +254,18 @@ func (c *ComponentConfig) RetrieveAll(ctx context.Context) (map[string]string, e
 	// Then in default will be stored as key and DEBUG will be stored as value in map[string]string
 	res := make(map[string]string)
 	ccPathPrefix := c.cManager.Backend.PathPrefix + kvStorePathSeparator + key + kvStorePathSeparator
-	for attr, val := range data {
-		res[strings.TrimPrefix(attr, ccPathPrefix)] = strings.Trim(fmt.Sprintf("%s", val.Value), "\"")
+	for _, attr := range keys {
+		configKey := strings.TrimPrefix(attr, ccPathPrefix)
+		if configKey == attr {
+			continue
+		}
+
+		value, err := c.Retrieve(ctx, configKey)
+		if err != nil {
+			return nil, fmt.Errorf("failed-to-retrieve-config-key %q: %w", configKey, err)
+		}
+		res[configKey] = value
+
 	}
 
 	return res, nil
@@ -264,11 +276,7 @@ func (c *ComponentConfig) Save(ctx context.Context, configKey string, configValu
 
 	logger.Debugw(ctx, "saving-config", log.Fields{"key": key, "value": configValue})
 
-	//save the data for update config
-	if err := c.cManager.Backend.Put(ctx, key, configValue); err != nil {
-		return err
-	}
-	return nil
+	return c.cManager.Backend.PutHash(ctx, key, fieldValueHashKey, configValue)
 }
 
 func (c *ComponentConfig) Delete(ctx context.Context, configKey string) error {
