@@ -96,3 +96,9 @@ type Client interface {
 	AcquireLock(ctx context.Context, lockName string, timeout time.Duration) error
 	ReleaseLock(lockName string) error
 }
+
+// HashClient is an optional extension implemented by KV clients that support hash (field-level) storage.
+type HashClient interface {
+	PutHash(ctx context.Context, key, field string, value interface{}) error
+	GetHash(ctx context.Context, key, field string) (*KVPair, error)
+}
