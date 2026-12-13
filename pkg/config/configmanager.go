@@ -226,7 +226,7 @@ func (c *ComponentConfig) Retrieve(ctx context.Context, configKey string) (strin
 	logger.Debugw(ctx, "retrieving-config", log.Fields{"key": key})
 
 	kvpair, err = c.cManager.Backend.GetHash(ctx, key, fieldValueHashKey)
-	if err != nil {
+	if err != nil && !strings.HasPrefix(err.Error(), "WRONGTYPE ") {
 		return "", err
 	}
 	if kvpair == nil {
@@ -235,6 +235,12 @@ func (c *ComponentConfig) Retrieve(ctx context.Context, configKey string) (strin
 
 	value := strings.Trim(fmt.Sprintf("%s", kvpair.Value), "\"")
 	logger.Debugw(ctx, "retrieved-config", log.Fields{"key": key, "value": value})
+	if err != nil {
+		// Rewrite legacy string keys as hashes before returning a successful read.
+		if saveErr := c.Save(ctx, configKey, value); saveErr != nil {
+			return "", fmt.Errorf("failed-to-migrate-legacy-config-key %q: %w", configKey, saveErr)
+		}
+	}
 	return value, nil
 }
 

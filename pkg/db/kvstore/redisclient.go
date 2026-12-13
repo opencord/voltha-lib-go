@@ -563,10 +563,8 @@ func (c *RedisClient) PutHash(ctx context.Context, key, field string, value inte
 	}
 
 	pipe := c.redisAPI.TxPipeline()
-	// Convert a legacy string key to a hash while preserving its value
-	oldVal, err := c.redisAPI.Get(ctx, key).Result()
-	if err == nil {
-		val = oldVal
+	// Remove an existing string value so the key can be stored as a hash.
+	if t, err := c.redisAPI.Type(ctx, key).Result(); err == nil && t == "string" {
 		pipe.Del(ctx, key)
 	}
 
@@ -604,12 +602,30 @@ func (c *RedisClient) GetHash(ctx context.Context, key, field string) (*KVPair, 
 	}
 
 	if err != nil {
-		return nil, err
+		if !strings.HasPrefix(err.Error(), "WRONGTYPE ") {
+			return nil, err
+		}
+
+		// A WRONGTYPE error may indicate a legacy string value, so fallback to Get.
+		wrongTypeErr := err
+		val, err = c.redisAPI.Get(ctx, key).Result()
+		if err == redis.Nil {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+
+		valBytes, err := ToByte(val)
+		if err != nil {
+			return nil, err
+		}
+		return NewKVPair(key, valBytes, "", 0, 0), wrongTypeErr
 	}
 
 	valBytes, err := ToByte(val)
 	if err != nil {
-		return nil, nil
+		return nil, err
 	}
 	return NewKVPair(key, valBytes, "", 0, 0), nil
 }
