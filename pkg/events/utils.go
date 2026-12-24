@@ -54,6 +54,8 @@ const (
 	ContextOnuID ContextType = "onu-id"
 	//ContextParentSerialNum is the serila number of the parent device
 	ContextParentSerialNum ContextType = "olt-serial-number"
+	// ContextPortLabel is the label of the ONU connected PON port
+	ContextPortLabel ContextType = "port-label"
 )
 
 type EventName string
@@ -100,7 +102,7 @@ func CreateDeviceStateChangeEvent(serialNumber string, deviceID string, parentID
 
 // CreateDeviceDeletedEvent forms and returns a new DeviceState Event
 func CreateDeviceDeletedEvent(serialNumber string, deviceID string, parentID string,
-	onuId uint32, parentPonPort uint32, isRoot bool, parentSerialNumber string) *voltha.DeviceEvent {
+	onuId uint32, parentPonPort uint32, isRoot bool, parentSerialNumber string, portLabel string) *voltha.DeviceEvent {
 
 	context := make(map[string]string)
 	eventName := string(OltDeviceStateDeleted)
@@ -112,6 +114,7 @@ func CreateDeviceDeletedEvent(serialNumber string, deviceID string, parentID str
 		context[string(ContextOnuID)] = strconv.FormatUint(uint64(onuId), 10)
 		context[string(ContextParentID)] = parentID
 		context[string(ContextParentSerialNum)] = parentSerialNumber
+		context[string(ContextPortLabel)] = portLabel
 		eventName = string(OnuDeviceStateDeleted)
 
 	}
