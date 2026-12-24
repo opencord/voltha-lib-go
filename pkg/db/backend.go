@@ -319,3 +319,42 @@ func (b *Backend) DeleteWatch(ctx context.Context, key string, ch chan *kvstore.
 
 	b.Client.CloseWatch(ctx, formattedPath, ch)
 }
+
+// PutHash stores a field value in a hash when the configured KV client supports hashes.
+func (b *Backend) PutHash(ctx context.Context, key, field string, value interface{}) error {
+	var err error
+	span, ctx := log.CreateChildSpan(ctx, "kvs-put")
+	defer span.Finish()
+
+	formattedPath := b.makePath(ctx, key)
+	logger.Debugw(ctx, "putting-key", log.Fields{"key": key, "path": formattedPath})
+
+	if hc, ok := b.Client.(kvstore.HashClient); ok {
+		err = hc.PutHash(ctx, formattedPath, field, value)
+	} else {
+		err = b.Client.Put(ctx, formattedPath, value)
+	}
+
+	b.updateLiveness(ctx, b.isErrorIndicatingAliveKvstore(err))
+	return err
+}
+
+// GetHash retrieves a field value from a hash when the configured KV client supports hashes.
+func (b *Backend) GetHash(ctx context.Context, key, field string) (*kvstore.KVPair, error) {
+	var pair *kvstore.KVPair
+	var err error
+	span, ctx := log.CreateChildSpan(ctx, "kvs-get")
+	defer span.Finish()
+
+	formattedPath := b.makePath(ctx, key)
+	logger.Debugw(ctx, "getting-key", log.Fields{"key": key, "path": formattedPath})
+	if hc, ok := b.Client.(kvstore.HashClient); ok {
+		pair, err = hc.GetHash(ctx, formattedPath, field)
+	} else {
+		pair, err = b.Client.Get(ctx, formattedPath)
+	}
+
+	b.updateLiveness(ctx, b.isErrorIndicatingAliveKvstore(err))
+
+	return pair, err
+}
